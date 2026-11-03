@@ -12,7 +12,7 @@ Language: **English** | [中文](architecture-and-runtime.zh.md)
 
 **Platform**: `edgeai_app` + `runtime/` + `config/default.yaml` + `adapters/` plugins. New vision slots, coordinator scenes, or logic side paths (`LlmWorker` / `TtsWorker`) **do not** require Pipeline core changes.
 
-![Edge AI Runtime architecture](../assets/architecture.svg)
+![Edge AI Runtime architecture](assets/architecture.svg)
 
 *Solid: frames/data; dashed: config and person/face signals. TTS modules: [tts-melotts.md](tts-melotts.md) §3–4; startup and threads: this doc §5–6.*
 

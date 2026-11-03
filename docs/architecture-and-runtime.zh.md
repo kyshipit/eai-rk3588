@@ -12,7 +12,7 @@ Language: **中文** | [English](architecture-and-runtime.md)
 
 **平台**：`edgeai_app` + `runtime/` + `config/default.yaml` + `adapters/` 插件。扩展视觉槽、协调器场景或逻辑旁路（`LlmWorker` / `TtsWorker`）**不必**改 Pipeline 内核。
 
-![Edge AI Runtime 架构](../assets/architecture_cn.svg)
+![Edge AI Runtime 架构](assets/architecture_cn.svg)
 
 *实线：帧/数据；虚线：配置与 person/face 信号。TTS 模块细节见 [tts-melotts.zh.md](tts-melotts.zh.md) §3–4；启动与线程见本文 §5–6。*
 
