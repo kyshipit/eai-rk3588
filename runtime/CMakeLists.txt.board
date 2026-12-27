@@ -1,0 +1,178 @@
+# CMakeLists.txt.board — RK3588 板端原生编译用（在板子上直接 g++ 编译）
+#
+# 用途：与 CMakeLists.txt（交叉编译，正点原子工具链）并存，两套互不影响。
+# 板端执行：./build-board.sh
+#
+# 与交叉编译版的差异：
+#   - 不硬编码编译器/sysroot，直接使用板端系统 g++；
+#   - 不加载 3rdparty 下预编译的 .a/.so 路径（板端没有这些文件），改为
+#     find_library 查找系统库：rknnrt / rkllmrt / rga / turbojpeg / sndfile /
+#     fftw3f / kaldi-native-fbank-core；
+#   - 头文件：仓库 3rdparty 下的头文件（rknn_api.h、rkllm.h、im2d.h 等）继续复用；
+#     OpenCV 头文件由 find_package(OpenCV) 定位；
+#   - 不执行 3rdparty/CMakeLists.txt 里的 install(PROGRAMS ...)（那些路径板端不存在）。
+
+project(eai_rk3588_app_board)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+set(CMAKE_CXX_STANDARD 11)
+add_definitions(-g -O0 -ggdb -gdwarf -funwind-tables -rdynamic)
+add_definitions(-Wno-write-strings -Wno-return-type)
+
+set(rknpu_yolov5_file rknpu2/yolov5.cc)
+
+# ---------------------------------------------------------------- 3rdparty 头文件路径
+set(THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/3rdparty)
+
+# rknn / rkllm（板端 .so 在系统里，头文件复用仓库）
+set(RKNN_INCLUDE_DIR ${THIRD_PARTY_DIR}/rknpu2/include)
+set(RKLLM_INCLUDE_DIR ${THIRD_PARTY_DIR}/rkllm/include)
+
+# ---------------------------------------------------------------- 系统库查找
+find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio video highgui imgcodecs dnn)
+include_directories(${OpenCV_INCLUDE_DIRS})
+find_library(RKNNRT_LIB NAMES rknnrt
+    HINTS /usr/local/lib /usr/lib/aarch64-linux-gnu REQUIRED)
+find_library(RKLLMRT_LIB NAMES rkllmrt
+    HINTS /usr/local/lib /usr/lib/aarch64-linux-gnu REQUIRED)
+find_library(RGA_LIB NAMES rga REQUIRED)
+find_library(TURBOJPEG_LIB NAMES turbojpeg REQUIRED)
+find_library(SNDFILE_LIB NAMES sndfile REQUIRED)
+# 以下两个当前源码未直接引用（3rdparty/CMakeLists.txt 只定义变量未链接），设为可选
+find_library(FFTW3F_LIB NAMES fftw3f)
+find_library(KALDI_FBANK_LIB NAMES kaldi-native-fbank-core)
+
+set(OPENCV_LIBS opencv_core opencv_flann opencv_videoio opencv_video opencv_highgui opencv_imgcodecs opencv_imgproc opencv_dnn)
+
+set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
+
+# ---------------------------------------------------------------- 源文件（与 CMakeLists.txt 的 RUNTIME_SRC 保持一致）
+set(RUNTIME_SRC
+    app/main.cc
+    app/console_ui/console_ui.cpp
+    app/reference_vision_loop.cpp
+    engine/pipeline.cpp
+    engine/thread_pool.cpp
+    platform/model_coordinator.cpp
+    platform/llm_greeting.cpp
+    capture/camera_source.cpp
+    capture/frame_transform.cpp
+    display/opencv_display_sink.cpp
+    display/result_overlay.cpp
+    adapters/yolo/yolo_adapter.cpp
+    adapters/yolo/yolo_postprocess.cpp
+    adapters/scrfd/scrfd_adapter.cpp
+    adapters/scrfd/scrfd_postprocess.cpp
+    adapters/llm/rkllm_session.cpp
+    adapters/llm/llm_worker.cpp
+    adapters/melotts/melotts_engine.cc
+    adapters/melotts/melotts_process.cc
+    adapters/melotts/melotts_session.cpp
+    voice/tts_worker.cpp
+    voice/audio_player.cpp
+    voice/tts_text_sanitizer.cpp
+    voice/tts_ingress.cpp
+    voice/tts_planner.cpp
+    voice/voice_reply_bridge.cpp
+)
+
+# ---------------------------------------------------------------- utils 静态库（板端版，不引用 3rdparty 里的 .a/.so 路径）
+set(UTILS_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/utils)
+
+if(TARGET_SOC STREQUAL "rv1106" OR TARGET_SOC STREQUAL "rk3588")
+    add_definitions(-DLIBRGA_IM2D_HANDLE)
+endif()
+
+add_library(fileutils STATIC ${UTILS_SRC_DIR}/file_utils.c)
+target_include_directories(fileutils PUBLIC ${UTILS_SRC_DIR})
+
+add_library(imagedrawing STATIC ${UTILS_SRC_DIR}/image_drawing.c)
+target_include_directories(imagedrawing PUBLIC ${UTILS_SRC_DIR})
+
+add_library(imageutils STATIC ${UTILS_SRC_DIR}/image_utils.c)
+target_include_directories(imageutils PUBLIC
+    ${UTILS_SRC_DIR}
+    ${THIRD_PARTY_DIR}/stb_image
+    ${THIRD_PARTY_DIR}/jpeg_turbo/include
+    ${THIRD_PARTY_DIR}/librga/include
+)
+target_link_libraries(imageutils ${TURBOJPEG_LIB} ${RGA_LIB})
+
+add_library(audioutils STATIC ${UTILS_SRC_DIR}/audio_utils.c)
+target_include_directories(audioutils PUBLIC
+    ${UTILS_SRC_DIR}
+    ${THIRD_PARTY_DIR}/libsndfile/include
+)
+target_link_libraries(audioutils ${SNDFILE_LIB})
+
+# ---------------------------------------------------------------- 主程序
+add_executable(edgeai_app ${RUNTIME_SRC})
+
+# 预编译库若为 .a（非 PIC）则 PIE 链接会失败；保留 -no-pie，板端使用系统 .so 也无害。
+target_link_options(edgeai_app PRIVATE -no-pie)
+
+target_link_libraries(edgeai_app
+    imageutils
+    fileutils
+    imagedrawing
+    audioutils
+    ${OPENCV_LIBS}
+    ${RKNNRT_LIB}
+    ${RKLLMRT_LIB}
+    gomp
+)
+if(FFTW3F_LIB)
+    target_link_libraries(edgeai_app ${FFTW3F_LIB})
+endif()
+if(KALDI_FBANK_LIB)
+    target_link_libraries(edgeai_app ${KALDI_FBANK_LIB})
+endif()
+
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(edgeai_app Threads::Threads)
+
+target_include_directories(edgeai_app PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/yolo
+    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/scrfd
+    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/llm
+    ${CMAKE_CURRENT_SOURCE_DIR}/adapters/melotts
+    ${CMAKE_CURRENT_SOURCE_DIR}/voice
+    ${CMAKE_CURRENT_SOURCE_DIR}/utils
+    ${THIRD_PARTY_DIR}/timer
+    ${RKNN_INCLUDE_DIR}
+    ${RKLLM_INCLUDE_DIR}
+    ${THIRD_PARTY_DIR}/fftw/include
+    ${THIRD_PARTY_DIR}/kaldi_native_fbank/include
+    ${THIRD_PARTY_DIR}/librga/include
+)
+
+# ---------------------------------------------------------------- 安装
+install(TARGETS edgeai_app DESTINATION .)
+
+# run.sh
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/run.sh
+"#!/bin/bash\n"
+"cd \"\$(dirname \"\$(readlink -f \"\$0\")\")\"\n"
+"exec ./edgeai_app \"\$@\"\n")
+install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/run.sh DESTINATION .)
+
+# 板端编译：model 不复制，符号链接指向仓库根 model/
+get_filename_component(MODEL_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../model" REALPATH)
+set(MODEL_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../model")
+install(CODE "
+    file(REMOVE_RECURSE \"\${CMAKE_INSTALL_PREFIX}/model\")
+    file(CREATE_LINK \"${MODEL_SRC_DIR}\" \"\${CMAKE_INSTALL_PREFIX}/model\" SYMBOLIC)
+")
+
+# config 仍复制（文件小，且要保证 install 目录自洽）
+file(GLOB CONFIG_FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/*.yaml")
+install(FILES ${CONFIG_FILES} DESTINATION config)
+
+echo "==================================="
+echo "构建完成。启动： ./run.sh"
+echo "==================================="

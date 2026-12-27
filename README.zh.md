@@ -39,24 +39,39 @@ python3 tools/check_config.py    # 校验 YAML 字段类型与范围
 ./tools/check_models.sh          # 检查模型文件是否就位
 ```
 
-然后进入 runtime/ 编译并推送：
+编译运行二选一：
+
+### PC 交叉编译（产物自包含，可推送部署）
 
 ```bash
-# 1. 进入 runtime 目录
 cd runtime
-
-# 2. 执行交叉编译脚本（使用正点原子工具链）
 ./build-linux.sh
-
-# 3. 将编译产物推送到开发板（推送到 /userdata/aidemo，按需修改路径）
 adb push install/rk3588_linux_aarch64/rknn_eai_rk3588 /userdata/aidemo
-
-# 4. 进入板端目录并运行
-cd /userdata/aidemo/rknn_eai_rk3588
-./edgeai_app
+cd /userdata/aidemo/rknn_eai_rk3588 && ./edgeai_app
 ```
 
-上面命令使用正点原子工具链。鲁班猫或其他 RK3588 / RK3588S 板卡需按上一节调整工具链路径、摄像头节点和喇叭，其余步骤不变。
+产物含 `lib/`（`librknnrt.so`、`librkllmrt.so`、`libgomp.so`）与完整 `model/`，整个目录可拷到任意板子运行。脚本默认使用正点原子工具链，其他板子可替换为自己的 aarch64 交叉工具链，或用下面的板端原生编译。
+
+### 板端原生编译（本机编译运行）
+
+```bash
+cd runtime
+./build-board.sh
+./run.sh
+```
+
+`model/` 为指向仓库根 `model/` 的符号链接，`lib/` 不拷贝 rknnrt/rkllmrt，依赖板端系统库，产物不可整体拷走。适用于鲁班猫、香橙派等任意 RK3588 / RK3588S 板卡，无需交叉工具链。
+
+板端前置依赖（板端原生编译必需）：
+
+```bash
+sudo apt install libopencv-dev libturbojpeg0-dev libsndfile1-dev
+# rknnrt / rkllmrt 若不在系统目录，拷入 /usr/local/lib/ 后执行 sudo ldconfig
+```
+
+> 两种方式共用 `install/rk3588_linux_aarch64/rknn_eai_rk3588/`，后编译覆盖先前产物。需共存时以 `INSTALL_DIR=... ./build-board.sh` 覆盖。
+
+摄像头节点与喇叭输出为运行时配置，与编译方式无关，按具体板卡在 `config/default.yaml` 中调整。
 
 ## 架构设计
 

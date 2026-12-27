@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.10)
 message(STATUS "cmake version ${CMAKE_VERSION}")
-project(eai_rk3588_app)
 
+# ===== 板端原生编译分支：cmake -DBUILD_MODE=board =====
+if(BUILD_MODE STREQUAL "board")
+    include(${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt.board)
+    return()
+endif()
+# =======================================================
+
+project(eai_rk3588_app)
 set(TOOLCHAIN_DIR /opt/atk-dlrk3588-toolchain)
 set(CMAKE_CXX_COMPILER ${TOOLCHAIN_DIR}/bin/aarch64-buildroot-linux-gnu-g++)
 set(CMAKE_C_COMPILER ${TOOLCHAIN_DIR}/bin/aarch64-buildroot-linux-gnu-gcc)

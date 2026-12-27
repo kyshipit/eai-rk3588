@@ -30,33 +30,48 @@ Other RK3588 / RK3588S boards such as Orange Pi have not been tested; refer to t
 
 ## Quick Start
 
-Make sure the `.rknn` and `.rkllm` model files are placed under `model/`. If `.rkllm` is missing, the application automatically falls back to vision-only mode.
+Ensure `.rknn` and `.rkllm` model files are in `model/`; if `.rkllm` is missing, the app automatically falls back to vision-only mode.
 
-Run the pre-flight checks from the repository root:
+Run the pre-checks from the repository root:
 
 ```bash
-python3 tools/check_config.py    # validate YAML field types and ranges
-
-./tools/check_models.sh          # check that model files are in place
+python3 tools/check_config.py    # Validate YAML field types and ranges
+./tools/check_models.sh          # Verify model files are in place
 ```
 
-Then enter runtime/ to build and deploy:
+Build and run using one of two methods:
+
+### PC cross-compile (self-contained artifacts, push to deploy)
+
 ```bash
-# 1. Enter the runtime directory
 cd runtime
-
-# 2. Run the cross-compilation script (uses the ALIENTEK toolchain)
 ./build-linux.sh
-
-# 3. Push the build output to the board (to /userdata/aidemo; adjust the path as needed)
 adb push install/rk3588_linux_aarch64/rknn_eai_rk3588 /userdata/aidemo
-
-# 4. Enter the board directory and run
-cd /userdata/aidemo/rknn_eai_rk3588
-./edgeai_app
+cd /userdata/aidemo/rknn_eai_rk3588 && ./edgeai_app
 ```
 
-The commands above use the ALIENTEK toolchain. For LubanCat or other RK3588 / RK3588S boards, adjust the toolchain path, camera node and speaker as described in the previous section; the remaining steps are unchanged.
+Artifacts include `lib/` (`librknnrt.so`, `librkllmrt.so`, `libgomp.so`) and a complete `model/`, so the whole directory can be copied to any board and run. The script uses the ATK-DLRK3588 toolchain by default; other boards can substitute their own aarch64 cross toolchain, or use the on-board native build below.
+
+### On-board native build (build and run locally)
+
+```bash
+cd runtime
+./build-board.sh
+./run.sh
+```
+
+`model/` is a symlink to the repository-root `model/`, and `lib/` does not bundle rknnrt/rkllmrt — those come from the board's system libraries. Artifacts are not portable as a whole. Works on any RK3588 / RK3588S board (LubanCat, Orange Pi, etc.) without a cross toolchain.
+
+On-board prerequisites (required for native build):
+
+```bash
+sudo apt install libopencv-dev libturbojpeg0-dev libsndfile1-dev
+# If rknnrt / rkllmrt are not in system paths, copy them to /usr/local/lib/ and run sudo ldconfig
+```
+
+> Both methods share `install/rk3588_linux_aarch64/rknn_eai_rk3588/`; a later build overwrites earlier artifacts. To keep both, override with `INSTALL_DIR=... ./build-board.sh`.
+
+Camera device nodes and speaker output are runtime settings independent of the build method; adjust them per board in `config/default.yaml`.
 
 ## Architecture
 
