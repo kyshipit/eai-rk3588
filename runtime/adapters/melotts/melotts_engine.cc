@@ -50,19 +50,22 @@ static void dump_input_dynamic_range(const char* model_tag, rknn_input_range *dy
 static void dump_tensor_attr(const char* model_tag, rknn_tensor_attr *attr)
 {
     char dims_str[100];
-    char temp_str[100];
     memset(dims_str, 0, sizeof(dims_str));
-    for (int i = 0; i < attr->n_dims; i++)
+    size_t used = 0;
+    for (int i = 0; i < attr->n_dims && used + 1 < sizeof(dims_str); i++)
     {
-        strcpy(temp_str, dims_str);
-        if (i == attr->n_dims - 1)
+        int written = snprintf(dims_str + used, sizeof(dims_str) - used, "%s%u",
+                               i == 0 ? "" : ", ", attr->dims[i]);
+        if (written < 0)
         {
-            sprintf(dims_str, "%s%d", temp_str, attr->dims[i]);
+            break;
         }
-        else
+        if (static_cast<size_t>(written) >= sizeof(dims_str) - used)
         {
-            sprintf(dims_str, "%s%d, ", temp_str, attr->dims[i]);
+            used = sizeof(dims_str) - 1;
+            break;
         }
+        used += static_cast<size_t>(written);
     }
 
     LogInfo("%s: index=%d name=%s n_dims=%d dims=[%s] n_elems=%d size=%d fmt=%s type=%s qnt_type=%s zp=%d scale=%f",
@@ -136,14 +139,18 @@ int init_melotts_model(const char *model_path, melotts_rknn_context_t *app_ctx)
 
     app_ctx->shape_range = (rknn_input_range *)malloc(io_num.n_input * sizeof(rknn_input_range));
     memset(app_ctx->shape_range, 0, io_num.n_input * sizeof(rknn_input_range));
+    app_ctx->has_dynamic_input = false;
     for (uint32_t i = 0; i < io_num.n_input; ++i) {
         app_ctx->shape_range[i].index = i;
         ret = rknn_query(ctx, RKNN_QUERY_INPUT_DYNAMIC_RANGE, &(app_ctx->shape_range[i]),
                          sizeof(rknn_input_range));
         if (ret == RKNN_SUCC && app_ctx->shape_range[i].shape_number > 0) {
+            app_ctx->has_dynamic_input = true;
             dump_input_dynamic_range(model_path, &(app_ctx->shape_range[i]));
         }
     }
+    LogInfo("MeloTTS: model=%s %s input shape", model_path,
+            app_ctx->has_dynamic_input ? "dynamic" : "static");
 
     return 0;
 }
@@ -409,83 +416,102 @@ int inference_decoder_model(melotts_rknn_context_t *app_ctx, std::vector<float> 
     */
 
     // ======================================================================
-    // 动态模型必须更新本轮推理输入维度，使用当前SDK支持的attr入参版本rknn_set_input_shape接口
-    // 从已缓存的input_attrs拷贝张量基础属性，修改动态维度后下发给RKNN上下文
-    // 作用：告知NPU本次真实序列长度，避免按最大编译维度解析导致输出数据错乱崩溃，触发vector越界崩溃
-    int seq_len = static_cast<int>(attn.size()) / 256;
-    // 新增：计算当前推理真实有效元素个数
-    int valid_attn_elem = seq_len * 256;
+    // 兼容静态 / 动态 shape 的 decoder：
+    // - 动态模型：用当前 attn 的序列长度通过 rknn_set_input_shape 下发
+    //   本轮输入维度，告知 NPU 真实序列长度，避免按最大编译维度解析导致输出错乱。
+    // - 静态模型：不能调用 rknn_set_input_shape（SDK 返回 -6），直接按模型编译时的
+    //   input_attrs 中记录的固定维度填充数据。
+    int elem_per_pos = 256;
+    int seq_len = static_cast<int>(attn.size()) / elem_per_pos;
+    int valid_attn_elem = seq_len * elem_per_pos;
     int valid_y_mask_elem = seq_len;
-    rknn_tensor_attr attr;
-
-    // input0 attn [1, seq_len, 256]
-    attr = app_ctx->input_attrs[0];
-    attr.n_dims = 3;
-    attr.dims[0] = 1;
-    attr.dims[1] = seq_len;
-    attr.dims[2] = 256;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set attn shape failed, ret=%d", ret);
-        goto out;
+    if (app_ctx->has_dynamic_input)
+    {
+        rknn_tensor_attr attr;
+        // input0 attn [1, seq_len, 256]
+        attr = app_ctx->input_attrs[0];
+        attr.n_dims = 3;
+        attr.dims[0] = 1;
+        attr.dims[1] = seq_len;
+        attr.dims[2] = elem_per_pos;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set attn shape failed, ret=%d", ret);
+            goto out;
+        }
+        // input1 y_mask [1, 1, seq_len]
+        attr = app_ctx->input_attrs[1];
+        attr.n_dims = 3;
+        attr.dims[0] = 1;
+        attr.dims[1] = 1;
+        attr.dims[2] = seq_len;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set y_mask shape failed, ret=%d", ret);
+            goto out;
+        }
+        // input2 g [1,256,1]
+        attr = app_ctx->input_attrs[2];
+        attr.n_dims = 3;
+        attr.dims[0] = 1;
+        attr.dims[1] = 256;
+        attr.dims[2] = 1;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set g shape failed, ret=%d", ret);
+            goto out;
+        }
+        // input3 m_p [1,192,256]
+        attr = app_ctx->input_attrs[3];
+        attr.n_dims = 3;
+        attr.dims[0] = 1;
+        attr.dims[1] = 192;
+        attr.dims[2] = elem_per_pos;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set m_p shape failed, ret=%d", ret);
+            goto out;
+        }
+        // input4 logs_p [1,192,256]
+        attr = app_ctx->input_attrs[4];
+        attr.n_dims = 3;
+        attr.dims[0] = 1;
+        attr.dims[1] = 192;
+        attr.dims[2] = elem_per_pos;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set logs_p shape failed, ret=%d", ret);
+            goto out;
+        }
+        // input5 noise_scale [1]
+        attr = app_ctx->input_attrs[5];
+        attr.n_dims = 1;
+        attr.dims[0] = 1;
+        ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
+        if(ret != RKNN_SUCC) {
+            LogError("set noise_scale shape failed, ret=%d", ret);
+            goto out;
+        }
     }
-
-    // input1 y_mask [1, 1, seq_len]
-    attr = app_ctx->input_attrs[1];
-    attr.n_dims = 3;
-    attr.dims[0] = 1;
-    attr.dims[1] = 1;
-    attr.dims[2] = seq_len;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set y_mask shape failed, ret=%d", ret);
-        goto out;
-    }
-
-    // input2 g [1,256,1]
-    attr = app_ctx->input_attrs[2];
-    attr.n_dims = 3;
-    attr.dims[0] = 1;
-    attr.dims[1] = 256;
-    attr.dims[2] = 1;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set g shape failed, ret=%d", ret);
-        goto out;
-    }
-
-    // input3 m_p [1,192,256]
-    attr = app_ctx->input_attrs[3];
-    attr.n_dims = 3;
-    attr.dims[0] = 1;
-    attr.dims[1] = 192;
-    attr.dims[2] = 256;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set m_p shape failed, ret=%d", ret);
-        goto out;
-    }
-
-    // input4 logs_p [1,192,256]
-    attr = app_ctx->input_attrs[4];
-    attr.n_dims = 3;
-    attr.dims[0] = 1;
-    attr.dims[1] = 192;
-    attr.dims[2] = 256;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set logs_p shape failed, ret=%d", ret);
-        goto out;
-    }
-
-    // input5 noise_scale [1]
-    attr = app_ctx->input_attrs[5];
-    attr.n_dims = 1;
-    attr.dims[0] = 1;
-    ret = rknn_set_input_shape(app_ctx->rknn_ctx, &attr);
-    if(ret != RKNN_SUCC) {
-        LogError("set noise_scale shape failed, ret=%d", ret);
-        goto out;
+    else
+    {
+        // 静态模型：按模型固定形状的元素个数填充，防止越界
+        if (app_ctx->io_num.n_input > 0)
+        {
+            long model_attn = app_ctx->input_attrs[0].n_elems;
+            if (model_attn > 0 && valid_attn_elem > model_attn)
+            {
+                valid_attn_elem = static_cast<int>(model_attn);
+            }
+        }
+        if (app_ctx->io_num.n_input > 1)
+        {
+            long model_mask = app_ctx->input_attrs[1].n_elems;
+            if (model_mask > 0 && valid_y_mask_elem > model_mask)
+            {
+                valid_y_mask_elem = static_cast<int>(model_mask);
+            }
+        }
     }
     // =================================================================
 
@@ -543,6 +569,14 @@ int inference_decoder_model(melotts_rknn_context_t *app_ctx, std::vector<float> 
 
     safe_len = std::max(1, predicted_lengths_max_real);
     copy_elem = static_cast<size_t>(safe_len) * PREDICTED_BATCH;
+    // 不超过模型实际输出元素数，避免静态大输出时向量被撑大或越界读取
+    {
+        size_t out_elem = outputs[0].size / sizeof(float);
+        if (out_elem > 0 && copy_elem > out_elem)
+        {
+            copy_elem = out_elem;
+        }
+    }
     if (copy_elem > output_wav_data.size())
     {
         output_wav_data.resize(copy_elem);

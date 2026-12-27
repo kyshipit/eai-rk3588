@@ -27,6 +27,7 @@ typedef struct
     rknn_tensor_attr *input_attrs;
     rknn_tensor_attr *output_attrs;
     rknn_input_range *shape_range;
+    bool has_dynamic_input;   // 任一输入带动态 shape（shape_number > 0）时为 true
 } melotts_rknn_context_t;
 
 // encoder + decoder 成对上下文。
