@@ -56,3 +56,7 @@ cmake "${ROOT_PWD}" \
 make -j"${JOBS}"
 make install
 
+echo "==================================="
+echo "构建完成。启动： cd ${ROOT_PWD} && ./run.sh"
+echo "==================================="
+

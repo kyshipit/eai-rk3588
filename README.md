@@ -10,38 +10,26 @@ Verified on ALIENTEK RK3588 and Firefly LubanCat RK3588 / RK3588S.
 
 ## Board Adaptation
 
-Inference runs on Rockchip rknpu and is common across the RK3588 / RK3588S series. The code itself does not depend on a specific board. When porting, adjust the items directly related to the code according to the board, including the camera device node, camera model, speaker and toolchain; the rest is common.
+The inference layer runs on Rockchip rknpu and is common to RK3588 / RK3588S series boards. A vendor BSP kernel is required; standard mainline kernels do not include the rknpu / MPP / RGA drivers.
 
-> The rknpu / MPP / RGA drivers for RK3588 exist only in vendor BSP kernels. Use the official image / BSP kernel from ALIENTEK or LubanCat; a standard mainline kernel does not include these drivers.
+For cross-compilation, replace the toolchain path and sysroot in `build-linux.sh` according to your board. The on-board native build uses the system g++ directly and does not require a cross toolchain.
 
-| Item | Notes |
-|---|---|
-| Camera device node | Use `ls /dev/video*` to find the actual node on the board, then set `input.source` |
-| Camera model | Tested with MIPI IMX415 and OV8858 |
-| Speaker / audio output | Audio devices may differ between boards; adjust according to the system configuration |
-| Toolchain | Cross toolchain and sysroot differ between vendors; replace the toolchain path and sysroot in `build-linux.sh` |
-
-Verified combinations:
-
-- ALIENTEK RK3588 + MIPI IMX415
-- Firefly LubanCat RK3588 / RK3588S + MIPI IMX415 / OV8858
-
-Other RK3588 / RK3588S boards such as Orange Pi have not been tested; refer to the scripts when porting.
+Tested on ATK RK3588 and Firefly LubanCat RK3588 / RK3588S. Other RK3588 / RK3588S boards have not been tested; adjust with reference to the code and scripts.
 
 ## Quick Start
 
-Ensure `.rknn` and `.rkllm` model files are in `model/`; if `.rkllm` is missing, the app automatically falls back to vision-only mode.
+Ensure `.rknn` and `.rkllm` model files are placed under `model/`; if `.rkllm` is missing, the app automatically falls back to vision-only mode.
 
 Run the pre-checks from the repository root:
 
 ```bash
 python3 tools/check_config.py    # Validate YAML field types and ranges
-./tools/check_models.sh          # Verify model files are in place
+./tools/check_models.sh          # Verify model files are present
 ```
 
-Build and run using one of two methods:
+Choose one of the two build-and-run methods:
 
-### PC cross-compile (self-contained artifacts, push to deploy)
+### PC Cross-Compilation
 
 ```bash
 cd runtime
@@ -50,17 +38,15 @@ adb push install/rk3588_linux_aarch64/rknn_eai_rk3588 /userdata/aidemo
 cd /userdata/aidemo/rknn_eai_rk3588 && ./edgeai_app
 ```
 
-Artifacts include `lib/` (`librknnrt.so`, `librkllmrt.so`, `libgomp.so`) and a complete `model/`, so the whole directory can be copied to any board and run. The script uses the ATK-DLRK3588 toolchain by default; other boards can substitute their own aarch64 cross toolchain, or use the on-board native build below.
+The script uses the ATK toolchain by default; for other boards, replace the toolchain path and sysroot as described in **Board Adaptation**. Artifacts include `lib/` (`librknnrt.so`, `librkllmrt.so`, `libgomp.so`) and a complete `model/`, so the whole directory can be copied to any board and run.
 
-### On-board native build (build and run locally)
+### On-Board Native Build
 
 ```bash
 cd runtime
 ./build-board.sh
 ./run.sh
 ```
-
-`model/` is a symlink to the repository-root `model/`, and `lib/` does not bundle rknnrt/rkllmrt — those come from the board's system libraries. Artifacts are not portable as a whole. Works on any RK3588 / RK3588S board (LubanCat, Orange Pi, etc.) without a cross toolchain.
 
 On-board prerequisites (required for native build):
 
@@ -70,8 +56,6 @@ sudo apt install libopencv-dev libturbojpeg0-dev libsndfile1-dev
 ```
 
 > Both methods share `install/rk3588_linux_aarch64/rknn_eai_rk3588/`; a later build overwrites earlier artifacts. To keep both, override with `INSTALL_DIR=... ./build-board.sh`.
-
-Camera device nodes and speaker output are runtime settings independent of the build method; adjust them per board in `config/default.yaml`.
 
 ## Architecture
 

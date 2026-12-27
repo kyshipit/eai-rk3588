@@ -10,22 +10,11 @@ EAI-RK3588 是为 Rockchip RK3588 / RK3588S 设计的可扩展边缘推理平台
 
 ## 板卡适配
 
-推理层走 Rockchip rknpu，RK3588 / RK3588S 系列板卡通用。代码本身不依赖具体板卡，移植时需要按板端实际情况调整与代码直接相关的几项，包括摄像头节点、摄像头型号、喇叭和编译工具链等，其余部分通用。
-> RK3588 的 rknpu / MPP / RGA 驱动只存在于厂商 BSP 内核中。请使用正点原子 或 鲁班猫的官方镜像 / BSP 内核，标准 mainline 内核不带这些驱动。
+推理层走 Rockchip rknpu，RK3588 / RK3588S 系列板卡通用。需使用厂商 BSP 内核，标准 mainline 内核不带 rknpu / MPP / RGA 驱动。
 
-| 差异项 | 说明 |
-|---|---|
-| 摄像头节点 | 部署时用 `ls /dev/video*` 查看板端实际节点，填入 `input.source` |
-| 摄像头型号 | 实测 MIPI IMX415 与 OV8858 |
-| 喇叭 / 音频输出 | 板端音频设备可能不同，按系统实际配置调整 |
-| 编译工具链 | 各厂商的交叉编译链和 sysroot 不同，替换 `build-linux.sh` 中的工具链路径与 sysroot |
+交叉编译时按板卡替换 `build-linux.sh` 中的工具链路径与 sysroot；板端原生编译直接用系统 g++，无需工具链。
 
-已实测组合：
-
-- 正点原子 RK3588 + MIPI IMX415
-- 野火鲁班猫 RK3588 / RK3588S + MIPI IMX415 / OV8858
-
-香橙派等其它 RK3588 / RK3588S 板卡尚未实测，移植时参考代码脚本调整即可。
+已实测正点原子 RK3588、野火鲁班猫 RK3588 / RK3588S。其他 RK3588 / RK3588S 板卡尚未实测，参考代码脚本调整即可。
 
 ## 快速开始
 
@@ -35,13 +24,12 @@ EAI-RK3588 是为 Rockchip RK3588 / RK3588S 设计的可扩展边缘推理平台
 
 ```bash
 python3 tools/check_config.py    # 校验 YAML 字段类型与范围
-
 ./tools/check_models.sh          # 检查模型文件是否就位
 ```
 
 编译运行二选一：
 
-### PC 交叉编译（产物自包含，可推送部署）
+### PC 交叉编译
 
 ```bash
 cd runtime
@@ -50,17 +38,15 @@ adb push install/rk3588_linux_aarch64/rknn_eai_rk3588 /userdata/aidemo
 cd /userdata/aidemo/rknn_eai_rk3588 && ./edgeai_app
 ```
 
-产物含 `lib/`（`librknnrt.so`、`librkllmrt.so`、`libgomp.so`）与完整 `model/`，整个目录可拷到任意板子运行。脚本默认使用正点原子工具链，其他板子可替换为自己的 aarch64 交叉工具链，或用下面的板端原生编译。
+脚本默认使用正点原子工具链，其他板卡按「板卡适配」替换工具链路径与 sysroot。产物含 `lib/`（`librknnrt.so`、`librkllmrt.so`、`libgomp.so`）与完整 `model/`，整个目录可拷到任意板子运行。
 
-### 板端原生编译（本机编译运行）
+### 板端原生编译
 
 ```bash
 cd runtime
 ./build-board.sh
 ./run.sh
 ```
-
-`model/` 为指向仓库根 `model/` 的符号链接，`lib/` 不拷贝 rknnrt/rkllmrt，依赖板端系统库，产物不可整体拷走。适用于鲁班猫、香橙派等任意 RK3588 / RK3588S 板卡，无需交叉工具链。
 
 板端前置依赖（板端原生编译必需）：
 
@@ -70,8 +56,6 @@ sudo apt install libopencv-dev libturbojpeg0-dev libsndfile1-dev
 ```
 
 > 两种方式共用 `install/rk3588_linux_aarch64/rknn_eai_rk3588/`，后编译覆盖先前产物。需共存时以 `INSTALL_DIR=... ./build-board.sh` 覆盖。
-
-摄像头节点与喇叭输出为运行时配置，与编译方式无关，按具体板卡在 `config/default.yaml` 中调整。
 
 ## 架构设计
 

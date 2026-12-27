@@ -125,7 +125,7 @@ system:
 
 input:
   # 输入源：摄像头设备节点或视频文件路径。
-  source: /dev/video-camera0
+  source: /dev/video0
   # 图像旋转：none / ccw90 / cw90 / 180（也兼容 0 / 90cw）。
   rotate: ccw90
   # 采集宽度。0 表示使用设备默认分辨率。

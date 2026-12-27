@@ -162,8 +162,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/run.sh
 install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/run.sh DESTINATION .)
 
 # 板端编译：model 不复制，符号链接指向仓库根 model/
-get_filename_component(MODEL_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../model" REALPATH)
-set(MODEL_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../model")
+get_filename_component(MODEL_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../model" ABSOLUTE)
 install(CODE "
     file(REMOVE_RECURSE \"\${CMAKE_INSTALL_PREFIX}/model\")
     file(CREATE_LINK \"${MODEL_SRC_DIR}\" \"\${CMAKE_INSTALL_PREFIX}/model\" SYMBOLIC)
@@ -171,8 +170,6 @@ install(CODE "
 
 # config 仍复制（文件小，且要保证 install 目录自洽）
 file(GLOB CONFIG_FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/*.yaml")
-install(FILES ${CONFIG_FILES} DESTINATION config)
-
-echo "==================================="
-echo "构建完成。启动： ./run.sh"
-echo "==================================="
+if(CONFIG_FILES)
+    install(FILES ${CONFIG_FILES} DESTINATION config)
+endif()
